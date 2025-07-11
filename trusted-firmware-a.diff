@@ -1,0 +1,398 @@
+diff --git a/bl31/bl31.mk b/bl31/bl31.mk
+index e390915..190dcb4 100644
+--- a/bl31/bl31.mk
++++ b/bl31/bl31.mk
+@@ -161,7 +161,8 @@ ifeq (${ENABLE_RME},1)
+ include lib/gpt_rme/gpt_rme.mk
+ 
+ BL31_SOURCES		+=	${GPT_LIB_SRCS}					\
+-				${RMMD_SOURCES}
++				${RMMD_SOURCES}					\
++				services/std_svc/gpt_svc.c
+ endif
+ 
+ ifeq ($(FEATURE_DETECTION),1)
+diff --git a/include/lib/gpt_rme/gpt_rme.h b/include/lib/gpt_rme/gpt_rme.h
+index 135a948..b66be34 100644
+--- a/include/lib/gpt_rme/gpt_rme.h
++++ b/include/lib/gpt_rme/gpt_rme.h
+@@ -34,21 +34,36 @@ typedef struct pas_region {
+ } pas_region_t;
+ 
+ /* GPT GPI definitions */
+-#define GPT_GPI_NO_ACCESS		U(0x0)
+-#define GPT_GPI_SECURE			U(0x8)
+-#define GPT_GPI_NS			U(0x9)
+-#define GPT_GPI_ROOT			U(0xA)
+-#define GPT_GPI_REALM			U(0xB)
+-#define GPT_GPI_ANY			U(0xF)
++/* Original */
++// #define GPT_GPI_NO_ACCESS		U(0x0)
++// #define GPT_GPI_SECURE			U(0x8)
++// #define GPT_GPI_NS			U(0x9)
++// #define GPT_GPI_ROOT			U(0xA)
++// #define GPT_GPI_REALM			U(0xB)
++// #define GPT_GPI_ANY			U(0xF)
++/* Bit Change Testing */
++#define GPT_GPI_NO_ACCESS		U(0b0000)
++#define GPT_GPI_NS_RO			U(0b0001)
++#define GPT_GPI_SECURE_RO		U(0b0010)
++#define GPT_GPI_REALM_RO		U(0b0011)
++#define GPT_GPI_NS				U(0b1001)
++#define GPT_GPI_SECURE			U(0b1010)
++#define GPT_GPI_REALM			U(0b1011)
++#define GPT_GPI_ROOT			U(0b1100)
++#define GPT_GPI_ANY				U(0b1111)
+ #define GPT_GPI_VAL_MASK		UL(0xF)
+ 
+ #define GPT_NSE_SECURE			U(0b00)
+ #define GPT_NSE_ROOT			U(0b01)
+-#define GPT_NSE_NS			U(0b10)
++#define GPT_NSE_NS				U(0b10)
+ #define GPT_NSE_REALM			U(0b11)
+ 
+ #define GPT_NSE_SHIFT                   U(62)
+ 
++#define GPT_RW_GPI_RO			U(0x0)
++#define GPT_RW_GPI_RW			U(0x1)
++#define GPT_RW_GPI_SHIFT		U(3)
++
+ /* PAS attribute GPI definitions. */
+ #define GPT_PAS_ATTR_GPI_SHIFT		U(0)
+ #define GPT_PAS_ATTR_GPI_MASK		U(0xF)
+@@ -288,4 +303,8 @@ void gpt_disable(void);
+ int gpt_delegate_pas(uint64_t base, size_t size, unsigned int src_sec_state);
+ int gpt_undelegate_pas(uint64_t base, size_t size, unsigned int src_sec_state);
+ 
++int gpt_set_gpi(uint64_t base, size_t size, unsigned int gpi, unsigned int rw_gpi);
++int gpt_get_gpi(uint64_t base);
++int set_gpt(uintptr_t l0_base);
++
+ #endif /* GPT_RME_H */
+diff --git a/include/services/gpt_svc.h b/include/services/gpt_svc.h
+new file mode 100644
+index 0000000..39930ad
+--- /dev/null
++++ b/include/services/gpt_svc.h
+@@ -0,0 +1,42 @@
++#ifndef GPT_SVC_H
++#define GPT_SVC_H
++
++#include <lib/smccc.h>
++#include <lib/utils_def.h>
++
++/* STD calls FNUM Min/Max ranges */
++#define GPT_FNUM_MIN_VALUE U(0x400)
++#define GPT_FNUM_MAX_VALUE U(0x4ff)
++
++/* Construct GPT fastcall std FID from offset */
++#define SMC64_GPT_FID(_offset)                             \
++    ((SMC_TYPE_FAST << FUNCID_TYPE_SHIFT) |                \
++     (SMC_64 << FUNCID_CC_SHIFT) |                         \
++     (OEN_STD_START << FUNCID_OEN_SHIFT) |                 \
++     (((GPT_FNUM_MIN_VALUE + (_offset)) & FUNCID_NUM_MASK) \
++      << FUNCID_NUM_SHIFT))
++
++#define is_gpt_fid(fid) __extension__({ \
++    __typeof__(fid) _fid = (fid); \
++    ((GET_SMC_NUM(_fid) >= GPT_FNUM_MIN_VALUE) && \
++    (GET_SMC_NUM(_fid) <= GPT_FNUM_MAX_VALUE) && \
++    (GET_SMC_TYPE(_fid) == SMC_TYPE_FAST) && \
++    (GET_SMC_CC(_fid) == SMC_64) && \
++    (GET_SMC_OEN(_fid) == OEN_STD_START) && \
++    ((_fid & 0x00FE0000) == 0U)); })
++
++#define GPT_SET_GPTBR_EL3 SMC64_GPT_FID(U(0x1))
++#define GPT_GET_GPTBR_EL3 SMC64_GPT_FID(U(0x2))
++#define GPT_SET_GPI SMC64_GPT_FID(U(0x3))
++#define GPT_GET_GPI SMC64_GPT_FID(U(0x4))
++
++uint64_t gpt_handler(uint32_t smc_fid,
++                     uint64_t x1,
++                     uint64_t x2,
++                     uint64_t x3,
++                     uint64_t x4,
++                     void *cookie,
++                     void *handle,
++                     uint64_t flags);
++
++#endif /* GPT_SVC_H */
+\ No newline at end of file
+diff --git a/lib/gpt_rme/gpt_rme.c b/lib/gpt_rme/gpt_rme.c
+index 115f50d..9450559 100644
+--- a/lib/gpt_rme/gpt_rme.c
++++ b/lib/gpt_rme/gpt_rme.c
+@@ -274,10 +274,19 @@ static void shatter_512mb(uintptr_t base, const gpi_info_t *gpi_info,
+  */
+ static bool is_gpi_valid(unsigned int gpi)
+ {
++	/* Original */
++	// if ((gpi == GPT_GPI_NO_ACCESS) || (gpi == GPT_GPI_ANY) ||
++	//     ((gpi >= GPT_GPI_SECURE) && (gpi <= GPT_GPI_REALM))) {
++	// 	return true;
++	// }
++	/* Bit Change Testing */
+ 	if ((gpi == GPT_GPI_NO_ACCESS) || (gpi == GPT_GPI_ANY) ||
+-	    ((gpi >= GPT_GPI_SECURE) && (gpi <= GPT_GPI_REALM))) {
++		(gpi == GPT_GPI_ROOT) ||
++	    ((gpi >= GPT_GPI_NS) && (gpi <= GPT_GPI_REALM)) ||
++		((gpi >= GPT_GPI_NS_RO) && (gpi <= GPT_GPI_REALM_RO))) {
+ 		return true;
+ 	}
++	ERROR("GPT: Invalid GPI value 0x%x!\n", gpi);
+ 	return false;
+ }
+ 
+@@ -1946,3 +1955,161 @@ int gpt_undelegate_pas(uint64_t base, size_t size, unsigned int src_sec_state)
+ 
+ 	return 0;
+ }
++
++int gpt_set_gpi(uint64_t base, size_t size, unsigned int gpi, unsigned int rw_gpi)
++{
++	gpi_info_t gpi_info;
++	uint64_t nse, __unused l1_desc;
++	unsigned int target_pas;
++	int res;
++
++	/* Ensure that the tables have been set up before taking requests */
++	assert(gpt_config.plat_gpt_l0_base != 0UL);
++
++	/* Ensure that caches are enabled */
++	assert((read_sctlr_el3() & SCTLR_C_BIT) != 0UL);
++
++	/* See if this is a single or a range of granule transition */
++	if (size != GPT_PGS_ACTUAL_SIZE(gpt_config.p)) {
++		return -EINVAL;
++	}
++
++	/* Check that base and size are valid */
++	if ((ULONG_MAX - base) < size) {
++		VERBOSE("GPT: Transition request address overflow!\n");
++		VERBOSE("      Base=0x%"PRIx64"\n", base);
++		VERBOSE("      Size=0x%lx\n", size);
++		return -EINVAL;
++	}
++
++	/* Make sure base and size are valid */
++	if (((base & (GPT_PGS_ACTUAL_SIZE(gpt_config.p) - 1UL)) != 0UL) ||
++	    ((size & (GPT_PGS_ACTUAL_SIZE(gpt_config.p) - 1UL)) != 0UL) ||
++	    (size == 0UL) ||
++	    ((base + size) >= GPT_PPS_ACTUAL_SIZE(gpt_config.t))) {
++		VERBOSE("GPT: Invalid granule transition address range!\n");
++		VERBOSE("      Base=0x%"PRIx64"\n", base);
++		VERBOSE("      Size=0x%lx\n", size);
++		return -EINVAL;
++	}
++
++	if (gpi == GPT_GPI_REALM) {
++		target_pas = GPT_GPI_REALM;
++		nse = (uint64_t)GPT_NSE_REALM << GPT_NSE_SHIFT;
++		l1_desc = GPT_L1_REALM_DESC;
++	} else if (gpi == GPT_GPI_SECURE) {
++		target_pas = GPT_GPI_SECURE;
++		nse = (uint64_t)GPT_NSE_SECURE << GPT_NSE_SHIFT;
++		l1_desc = GPT_L1_SECURE_DESC;
++	} else if (gpi == GPT_GPI_NS) {
++		target_pas = GPT_GPI_NS;
++		nse = (uint64_t)GPT_NSE_NS << GPT_NSE_SHIFT;
++		l1_desc = GPT_L1_NS_DESC;
++	} else {
++		VERBOSE("Unsupport GPI value 0x%x\n", gpi);
++		return -EINVAL;
++	}
++
++	res = get_gpi_params(base, &gpi_info);
++	if (res != 0) {
++		return res;
++	}
++
++	/*
++	 * Access to GPT is controlled by a lock to ensure that no more
++	 * than one CPU is allowed to make changes at any given time.
++	 */
++	GPT_LOCK;
++	read_gpi(&gpi_info);
++
++#if (RME_GPT_MAX_BLOCK != 0)
++	/* Check for Contiguous descriptor */
++	if ((gpi_info.gpt_l1_desc & GPT_L1_TYPE_CONT_DESC_MASK) ==
++					GPT_L1_TYPE_CONT_DESC) {
++		shatter_block(base, &gpi_info, GPT_L1_NS_DESC);
++	}
++#endif
++	/*
++	 * In order to maintain mutual distrust between Realm and Secure
++	 * states, remove any data speculatively fetched into the target
++	 * physical address space.
++	 * Issue DC CIPAPA or DC_CIGDPAPA on implementations with FEAT_MTE2.
++	 */
++	flush_page_to_popa(base | nse);
++
++	// Update rw_gpi
++	if (rw_gpi == GPT_RW_GPI_RW) {
++		target_pas |= (1 << GPT_RW_GPI_SHIFT);
++	} else if (rw_gpi == GPT_RW_GPI_RO) {
++		target_pas &= ~(1 << GPT_RW_GPI_SHIFT);
++	}
++
++	// Write the new GPI to the L1 table
++	write_gpt(&gpi_info.gpt_l1_desc, gpi_info.gpt_l1_addr,
++		  gpi_info.gpi_shift, gpi_info.idx, target_pas);
++
++	/* Ensure that all agents observe the new configuration */
++	tlbi_page_dsbosh(base);
++
++	nse = (uint64_t)GPT_NSE_NS << GPT_NSE_SHIFT;
++
++	/* Ensure that the scrubbed data have made it past the PoPA */
++	flush_page_to_popa(base | nse);
++
++#if (RME_GPT_MAX_BLOCK != 0)
++	if (gpi_info.gpt_l1_desc == l1_desc) {
++		/* Try to fuse */
++		fuse_block(base, &gpi_info, l1_desc);
++	}
++#endif
++
++	/* Unlock the lock to GPT */
++	GPT_UNLOCK;
++
++	/*
++	 * The isb() will be done as part of context
++	 * synchronization when returning to lower EL.
++	 */
++	VERBOSE("GPT: Granule 0x%"PRIx64" GPI 0x%x->0x%x\n",
++		base, gpi_info.gpi, target_pas);
++
++	return 0;
++}
++
++int gpt_get_gpi(uint64_t base)
++{
++	gpi_info_t gpi_info;
++	int res;
++
++	/* Ensure that the tables have been set up before taking requests */
++	assert(gpt_config.plat_gpt_l0_base != 0UL);
++
++	/* Ensure that caches are enabled */
++	assert((read_sctlr_el3() & SCTLR_C_BIT) != 0UL);
++
++	res = get_gpi_params(base, &gpi_info);
++	if (res != 0) {
++		return res;
++	}
++
++	/*
++	 * Access to GPT is controlled by a lock to ensure that no more
++	 * than one CPU is allowed to make changes at any given time.
++	 */
++	GPT_LOCK;
++	read_gpi(&gpi_info);
++	GPT_UNLOCK;
++
++	return gpi_info.gpi;
++}
++
++int set_gpt(uintptr_t l0_base)
++{
++	gpt_config.plat_gpt_l0_base = l0_base;
++
++	/* Write the base address of the L0 tables into GPTBR */
++	write_gptbr_el3(((gpt_config.plat_gpt_l0_base >> GPTBR_BADDR_VAL_SHIFT)
++			>> GPTBR_BADDR_SHIFT) & GPTBR_BADDR_MASK);
++
++	return 0;
++}
+diff --git a/services/std_svc/gpt_svc.c b/services/std_svc/gpt_svc.c
+new file mode 100644
+index 0000000..4257e66
+--- /dev/null
++++ b/services/std_svc/gpt_svc.c
+@@ -0,0 +1,60 @@
++#include <common/debug.h>
++#include <lib/gpt_rme/gpt_rme.h>
++#include <services/gpt_svc.h>
++#include <smccc_helpers.h>
++
++uint64_t gpt_handler(uint32_t smc_fid,
++                     uint64_t x1,
++                     uint64_t x2,
++                     uint64_t x3,
++                     uint64_t x4,
++                     void *cookie,
++                     void *handle,
++                     uint64_t flags)
++{
++    int ret;
++
++    switch (smc_fid)
++    {
++    case GPT_SET_GPTBR_EL3:
++        ret = set_gpt(x1);
++
++        SMC_RET1(handle, ret);
++
++    case GPT_GET_GPTBR_EL3:
++        u_register_t reg;
++
++        reg = read_gptbr_el3();
++
++        SMC_RET1(handle, reg);
++
++    case GPT_SET_GPI:
++        uint64_t phys_addr = x1;
++        uint32_t pages = x2;
++        uint32_t gpi = x3;
++        uint32_t rw_gpi = x4;
++
++        for (int i = 0; i < pages; i++)
++        {
++            ret = gpt_set_gpi(phys_addr + PAGE_SIZE_4KB * i, PAGE_SIZE_4KB, gpi, rw_gpi);
++            if (ret != 0)
++                SMC_RET1(handle, ret);
++            ERROR("gpt_set_gpi: %lx, %d, %d, %d\n", phys_addr + PAGE_SIZE_4KB * i, PAGE_SIZE_4KB, gpi, rw_gpi);
++        }
++
++        SMC_RET1(handle, ret);
++
++    case GPT_GET_GPI:
++        uint64_t gpi_phys_addr = x1;
++
++        ret = gpt_get_gpi(gpi_phys_addr);
++        if (ret != 0)
++            SMC_RET1(handle, ret);
++        ERROR("gpt_get_gpi: %lx\n", gpi_phys_addr);
++
++        SMC_RET1(handle, ret);
++
++    default:
++        SMC_RET1(handle, SMC_UNK);
++    }
++}
+\ No newline at end of file
+diff --git a/services/std_svc/std_svc_setup.c b/services/std_svc/std_svc_setup.c
+index deca1c0..7584a8d 100644
+--- a/services/std_svc/std_svc_setup.c
++++ b/services/std_svc/std_svc_setup.c
+@@ -26,6 +26,8 @@
+ #include <smccc_helpers.h>
+ #include <tools_share/uuid.h>
+ 
++#include <services/gpt_svc.h>
++
+ /* Standard Service UUID */
+ static uuid_t arm_svc_uid = {
+ 	{0x5b, 0x90, 0x8d, 0x10},
+@@ -107,6 +109,10 @@ static uintptr_t std_svc_smc_handler(uint32_t smc_fid,
+ 	u_register_t x3 = x3_arg;
+ 	u_register_t x4 = x4_arg;
+ 
++	if (is_gpt_fid(smc_fid)) {
++		return gpt_handler(smc_fid, x1, x2, x3, x4, cookie, handle, flags);
++	}
++
+ 	if (((smc_fid >> FUNCID_CC_SHIFT) & FUNCID_CC_MASK) == SMC_32) {
+ 		/* 32-bit SMC function, clear top parameter bits */
+ 

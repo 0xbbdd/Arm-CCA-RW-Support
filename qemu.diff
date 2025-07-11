@@ -1,0 +1,306 @@
+diff --git a/include/exec/memattrs.h b/include/exec/memattrs.h
+index e27c18f3dc..d3b7bb915b 100644
+--- a/include/exec/memattrs.h
++++ b/include/exec/memattrs.h
+@@ -39,7 +39,10 @@ typedef struct MemTxAttrs {
+      * easier to have both fields to assist code that does not understand
+      * ARMv9 RME, or no specific knowledge of ARM at all (e.g. pflash).
+      */
++    /* Original */
+     unsigned int space:2;
++    /* Bit Change Testing */
++    // unsigned int space:3;
+     /* Memory access is usermode (unprivileged) */
+     unsigned int user:1;
+     /*
+diff --git a/target/arm/cpu.h b/target/arm/cpu.h
+index 39ce5ae629..328d28b6c6 100644
+--- a/target/arm/cpu.h
++++ b/target/arm/cpu.h
+@@ -2458,10 +2458,16 @@ void arm_cpu_finalize_features(ARMCPU *cpu, Error **errp);
+  */
+ 
+ typedef enum ARMSecuritySpace {
+-    ARMSS_Secure     = 0,
+-    ARMSS_NonSecure  = 1,
+-    ARMSS_Root       = 2,
+-    ARMSS_Realm      = 3,
++    /* Original */
++    ARMSS_Secure     = 0, // 0b000
++    ARMSS_NonSecure  = 1, // 0b001
++    ARMSS_Root       = 2, // 0b010
++    ARMSS_Realm      = 3, // 0b011
++    /* Bit Change Testing */
++    // ARMSS_Secure     = 0b010, // 2
++    // ARMSS_NonSecure  = 0b001, // 1
++    // ARMSS_Root       = 0b100, // 4
++    // ARMSS_Realm      = 0b011, // 3
+ } ARMSecuritySpace;
+ 
+ /* Return true if @space is secure, in the pre-v9 sense. */
+@@ -2922,10 +2928,16 @@ typedef enum ARMMMUIdx {
+     ARMMMUIdx_Stage2    = 11 | ARM_MMU_IDX_A,
+ 
+     /* TLBs with 1-1 mapping to the physical address spaces. */
++    /* Original */
+     ARMMMUIdx_Phys_S     = 12 | ARM_MMU_IDX_A,
+     ARMMMUIdx_Phys_NS    = 13 | ARM_MMU_IDX_A,
+     ARMMMUIdx_Phys_Root  = 14 | ARM_MMU_IDX_A,
+     ARMMMUIdx_Phys_Realm = 15 | ARM_MMU_IDX_A,
++    /* Bit Change Testing */
++    // ARMMMUIdx_Phys_NS    = 12 | ARM_MMU_IDX_A,
++    // ARMMMUIdx_Phys_S     = 13 | ARM_MMU_IDX_A,
++    // ARMMMUIdx_Phys_Realm = 14 | ARM_MMU_IDX_A,
++    // ARMMMUIdx_Phys_Root  = 15 | ARM_MMU_IDX_A,
+ 
+     /*
+      * These are not allocated TLBs and are used only for AT system
+@@ -2994,18 +3006,30 @@ typedef enum ARMASIdx {
+ static inline ARMMMUIdx arm_space_to_phys(ARMSecuritySpace space)
+ {
+     /* Assert the relative order of the physical mmu indexes. */
++    /* Original */
+     QEMU_BUILD_BUG_ON(ARMSS_Secure != 0);
+     QEMU_BUILD_BUG_ON(ARMMMUIdx_Phys_NS != ARMMMUIdx_Phys_S + ARMSS_NonSecure);
+     QEMU_BUILD_BUG_ON(ARMMMUIdx_Phys_Root != ARMMMUIdx_Phys_S + ARMSS_Root);
+     QEMU_BUILD_BUG_ON(ARMMMUIdx_Phys_Realm != ARMMMUIdx_Phys_S + ARMSS_Realm);
++    /* Bit Change Testing */
++    // QEMU_BUILD_BUG_ON(ARMMMUIdx_Phys_S + 1 != ARMMMUIdx_Phys_NS + ARMSS_Secure);
++    // QEMU_BUILD_BUG_ON(ARMMMUIdx_Phys_Realm + 1 != ARMMMUIdx_Phys_NS + ARMSS_Realm);
++    // QEMU_BUILD_BUG_ON(ARMMMUIdx_Phys_Root + 1 != ARMMMUIdx_Phys_NS + ARMSS_Root);
+ 
++    /* Original */
+     return ARMMMUIdx_Phys_S + space;
++    /* Bit Change Testing */
++    // return ARMMMUIdx_Phys_NS + space;
+ }
+ 
+ static inline ARMSecuritySpace arm_phys_to_space(ARMMMUIdx idx)
+ {
++    /* Original */
+     assert(idx >= ARMMMUIdx_Phys_S && idx <= ARMMMUIdx_Phys_Realm);
+     return idx - ARMMMUIdx_Phys_S;
++    /* Bit Change Testing */
++    // assert(idx >= ARMMMUIdx_Phys_NS && idx <= ARMMMUIdx_Phys_Root);
++    // return idx - ARMMMUIdx_Phys_NS;
+ }
+ 
+ static inline bool arm_v7m_csselr_razwi(ARMCPU *cpu)
+diff --git a/target/arm/internals.h b/target/arm/internals.h
+index d2a9cc9aa7..44fec201e1 100644
+--- a/target/arm/internals.h
++++ b/target/arm/internals.h
+@@ -567,6 +567,7 @@ typedef enum ARMGPCF {
+     GPCF_Walk,
+     GPCF_EABT,
+     GPCF_Fail,
++    GPCF_RW,
+ } ARMGPCF;
+ 
+ /**
+diff --git a/target/arm/ptw.c b/target/arm/ptw.c
+index 64bb6878a4..48c55cb639 100644
+--- a/target/arm/ptw.c
++++ b/target/arm/ptw.c
+@@ -19,6 +19,7 @@
+ #ifdef CONFIG_TCG
+ # include "tcg/oversized-guest.h"
+ #endif
++#include "qemu/qemu-print.h"
+ 
+ typedef struct S1Translate {
+     /*
+@@ -302,9 +303,39 @@ static bool regime_translation_disabled(CPUARMState *env, ARMMMUIdx mmu_idx,
+     return (regime_sctlr(env, mmu_idx) & SCTLR_M) == 0;
+ }
+ 
++static bool check_rw_gpi(int rw_gpi, MMUAccessType access_type)
++{
++
++    switch (rw_gpi)
++    {
++    case 0b0: /* Read-only */
++        if (access_type == MMU_DATA_LOAD) {
++            return true;
++        } else {
++            qemu_printf("invalid access type %d for rw_gpi %d\n",
++                        access_type, rw_gpi);
++            return false;
++        }
++
++    case 0b1: /* Read-write */
++        if (access_type == MMU_DATA_LOAD || access_type == MMU_DATA_STORE || access_type == MMU_INST_FETCH) {
++            return true;
++        } else {
++            qemu_printf("invalid access type %d for rw_gpi %d\n",
++                        access_type, rw_gpi);
++            return false;
++        }
++
++    default:
++        qemu_printf("invalid rw_gpi %d\n", rw_gpi);
++        return false;
++    }
++}
++
+ static bool granule_protection_check(CPUARMState *env, uint64_t paddress,
+                                      ARMSecuritySpace pspace,
+-                                     ARMMMUFaultInfo *fi)
++                                     ARMMMUFaultInfo *fi,
++                                     MMUAccessType access_type)
+ {
+     MemTxAttrs attrs = {
+         .secure = true,
+@@ -316,7 +347,7 @@ static bool granule_protection_check(CPUARMState *env, uint64_t paddress,
+     uint64_t tableaddr, pps_mask, align, entry, index;
+     AddressSpace *as;
+     MemTxResult result;
+-    int gpi;
++    int gpi, rw_gpi;
+ 
+     if (!FIELD_EX64(gpccr, GPCCR, GPC)) {
+         return true;
+@@ -459,23 +490,90 @@ static bool granule_protection_check(CPUARMState *env, uint64_t paddress,
+     }
+ 
+  found:
++    rw_gpi = (gpi >> 3) & 0b1;
++
+     switch (gpi) {
+     case 0b0000: /* no access */
+         break;
+     case 0b1111: /* all access */
+         return true;
+-    case 0b1000:
+-    case 0b1001:
+-    case 0b1010:
+-    case 0b1011:
+-        if (pspace == (gpi & 3)) {
++    case 0b1100: /* root */
++        if (pspace == ARMSS_Root) {
+             return true;
+         }
++        qemu_printf("[gpi %d] pspace %d != Root\n", gpi, pspace);
++        break;
++    case 0b0001: /* non-secure (RO) */
++    case 0b1001: /* non-secure (RW) */
++        if (pspace == ARMSS_NonSecure) {
++            if (check_rw_gpi(rw_gpi, access_type)) {
++                return true;
++            } else {
++                goto fault_rw;
++            }
++        }
++        qemu_printf("[gpi %d] pspace %d != NonSecure\n", gpi, pspace);
++        break;
++    case 0b0010: /* secure (RO) */
++    case 0b1010: /* secure (RW) */
++        if (pspace == ARMSS_Secure) {
++            if (check_rw_gpi(rw_gpi, access_type)) {
++                return true;
++            } else {
++                goto fault_rw;
++            }
++        }
++        qemu_printf("[gpi %d] pspace %d != Secure\n", gpi, pspace);
++        break;
++    case 0b0011: /* realm (RO) */
++    case 0b1011: /* realm (RW) */
++        if (pspace == ARMSS_Realm) {
++            if (check_rw_gpi(rw_gpi, access_type)) {
++                return true;
++            } else {
++                goto fault_rw;
++            }
++        }
++        qemu_printf("[gpi %d] pspace %d != Realm\n", gpi, pspace);
+         break;
+     default:
++        qemu_printf("gpi %d: reserved\n", gpi);
+         goto fault_walk; /* reserved */
+     }
+ 
++    // switch (gpi) {
++    // case 0b0000: /* no access */
++    //     break;
++    // case 0b1111: /* all access */
++    //     return true;
++    // case 0b1010: /* root */
++    //     if (pspace == (gpi & 3)) {
++    //         return true;
++    //     }
++    //     break;
++    // default:
++    //     goto fault_walk; /* reserved */
++    // }
++
++    /* Original */
++    // switch (gpi) {
++    // case 0b0000: /* no access */
++    //     break;
++    // case 0b1111: /* all access */
++    //     return true;
++    // case 0b1000: /* secure */
++    // case 0b1001: /* non-secure */
++    // case 0b1010: /* root */
++    // case 0b1011: /* realm */
++    //     if (pspace == (gpi & 3)) {
++    //         return true;
++    //     }
++    //     qemu_printf("pspace %d != (gpi & 3) %d\n", pspace, gpi & 3);
++    //     break;
++    // default:
++    //     goto fault_walk; /* reserved */
++    // }
++
+     fi->gpcf = GPCF_Fail;
+     goto fault_common;
+  fault_eabt:
+@@ -486,10 +584,14 @@ static bool granule_protection_check(CPUARMState *env, uint64_t paddress,
+     goto fault_common;
+  fault_walk:
+     fi->gpcf = GPCF_Walk;
++    goto fault_common;
++ fault_rw:
++    fi->gpcf = GPCF_RW;
+  fault_common:
+     fi->level = level;
+     fi->paddr = paddress;
+     fi->paddr_space = pspace;
++    qemu_printf("[gpi %d] GPCF %d, level %d, paddr 0x%08lx\n", gpi, fi->gpcf, fi->level, fi->paddr);
+     return false;
+ }
+ 
+@@ -1884,7 +1986,10 @@ static bool get_phys_addr_lpae(CPUARMState *env, S1Translate *ptw,
+          * Stage2_S -> Stage2 or Phys_S -> Phys_NS
+          * Assert the relative order of the secure/non-secure indexes.
+          */
++        /* Original */
+         QEMU_BUILD_BUG_ON(ARMMMUIdx_Phys_S + 1 != ARMMMUIdx_Phys_NS);
++        /* Bit Change Testing */
++        // QEMU_BUILD_BUG_ON(ARMMMUIdx_Phys_NS + 1 != ARMMMUIdx_Phys_S);
+         QEMU_BUILD_BUG_ON(ARMMMUIdx_Stage2_S + 1 != ARMMMUIdx_Stage2);
+         ptw->in_ptw_idx += 1;
+         ptw->in_space = ARMSS_NonSecure;
+@@ -3562,7 +3667,8 @@ static bool get_phys_addr_gpc(CPUARMState *env, S1Translate *ptw,
+         return true;
+     }
+     if (!granule_protection_check(env, result->f.phys_addr,
+-                                  result->f.attrs.space, fi)) {
++                                  result->f.attrs.space, fi,
++                                  access_type)) {
+         fi->type = ARMFault_GPCFOnOutput;
+         return true;
+     }
+diff --git a/target/arm/tcg/tlb_helper.c b/target/arm/tcg/tlb_helper.c
+index 8841f039bc..b1e61c99f0 100644
+--- a/target/arm/tcg/tlb_helper.c
++++ b/target/arm/tcg/tlb_helper.c
+@@ -131,6 +131,7 @@ static bool report_as_gpc_exception(ARMCPU *cpu, int current_el,
+         ret = true;
+         break;
+     case GPCF_Fail:
++    case GPCF_RW:
+         /*
+          * R_BLYPM: A GPF at EL3 is reported as insn or data abort.
+          * R_VBZMW, R_LXHQR: A GPF at EL[0-2] is reported as a GPC

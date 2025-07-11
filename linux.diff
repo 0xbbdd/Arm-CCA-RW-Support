@@ -1,0 +1,90 @@
+diff --git a/arch/arm64/include/asm/gpt_cmds.h b/arch/arm64/include/asm/gpt_cmds.h
+new file mode 100644
+index 0000000000000..05cd3504120a7
+--- /dev/null
++++ b/arch/arm64/include/asm/gpt_cmds.h
+@@ -0,0 +1,37 @@
++#ifndef __ASM_GPT_CMDS_H
++#define __ASM_GPT_CMDS_H
++
++#include <linux/arm-smccc.h>
++#include <asm/gpt_smc.h>
++
++static inline unsigned long gpt_set_gptbrel3(phys_addr_t phys)
++{
++	struct arm_smccc_res res;
++	arm_smccc_1_1_invoke(SMC_GPT_SET_GPTBR_EL3, phys, &res);
++	return res.a0;
++}
++
++static inline unsigned long gpt_get_gptbrel3(void)
++{
++	struct arm_smccc_res res;
++	arm_smccc_1_1_invoke(SMC_GPT_GET_GPTBR_EL3, &res);
++	return res.a0;
++}
++
++static inline unsigned long gpt_set_gpi(phys_addr_t phys, int pagecount,
++					unsigned int gpi, unsigned int rw_gpi)
++{
++	struct arm_smccc_res res;
++	arm_smccc_1_1_invoke(SMC_GPT_SET_GPI, phys, pagecount, gpi, rw_gpi,
++			     &res);
++	return res.a0;
++}
++
++static inline unsigned long gpt_get_gpi(phys_addr_t phys)
++{
++	struct arm_smccc_res res;
++	arm_smccc_1_1_invoke(SMC_GPT_GET_GPI, phys, &res);
++	return res.a0;
++}
++
++#endif /* __ASM_GPT_CMDS_H */
+\ No newline at end of file
+diff --git a/arch/arm64/include/asm/gpt_smc.h b/arch/arm64/include/asm/gpt_smc.h
+new file mode 100644
+index 0000000000000..60caddd2f9b1e
+--- /dev/null
++++ b/arch/arm64/include/asm/gpt_smc.h
+@@ -0,0 +1,39 @@
++#ifndef __ASM_GPT_SMC_H
++#define __ASM_GPT_SMC_H
++
++#include <linux/arm-smccc.h>
++
++#define SMC_GPT_CALL(func)                                        \
++	ARM_SMCCC_CALL_VAL(ARM_SMCCC_FAST_CALL, ARM_SMCCC_SMC_64, \
++			   ARM_SMCCC_OWNER_STANDARD, (func))
++
++/* GPT GPI definitions */
++/* Original */
++// #define GPT_GPI_NO_ACCESS UL(0x0)
++// #define GPT_GPI_SECURE UL(0x8)
++// #define GPT_GPI_NS UL(0x9)
++// #define GPT_GPI_ROOT UL(0xA)
++// #define GPT_GPI_REALM UL(0xB)
++// #define GPT_GPI_ANY UL(0xF)
++/* Bit Change Testing */
++#define GPT_GPI_NO_ACCESS UL(0b0000)
++#define GPT_GPI_NS_RO UL(0b0001)
++#define GPT_GPI_SECURE_RO UL(0b0010)
++#define GPT_GPI_REALM_RO UL(0b0011)
++#define GPT_GPI_NS UL(0b1001)
++#define GPT_GPI_SECURE UL(0b1010)
++#define GPT_GPI_REALM UL(0b1011)
++#define GPT_GPI_ROOT UL(0b1100)
++#define GPT_GPI_ANY UL(0b1111)
++#define GPT_GPI_VAL_MASK UL(0xF)
++
++#define GPT_GPI_RO UL(0x0)
++#define GPT_GPI_RW UL(0x1)
++
++//smc_fid 0x401-0x4ff
++#define SMC_GPT_SET_GPTBR_EL3 SMC_GPT_CALL(0x401)
++#define SMC_GPT_GET_GPTBR_EL3 SMC_GPT_CALL(0x402)
++#define SMC_GPT_SET_GPI SMC_GPT_CALL(0x403)
++#define SMC_GPT_GET_GPI SMC_GPT_CALL(0x404)
++
++#endif /* __ASM_GPT_SMC_H */
+\ No newline at end of file
