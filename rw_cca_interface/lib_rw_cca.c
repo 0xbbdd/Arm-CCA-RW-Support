@@ -42,6 +42,13 @@ struct gpt_gpi_args
 // Global device file descriptor
 static int g_device_fd = -1;
 
+int error_test_gpi()
+{
+    int ret;
+
+    ret = ioctl(g_device_fd, GPT_IOC_TEST_RW_CCA, NULL);
+}
+
 /**
  * Internal helper function to set GPI for pages
  */

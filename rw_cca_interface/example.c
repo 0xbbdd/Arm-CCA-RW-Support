@@ -52,7 +52,17 @@ int main()
     // 测试各种 GPI 设置
     printf("\n=== Testing GPI APIs ===\n");
 
+    error_test_gpi();
+
     printf("\n--- Set pages to Normal World (RO) ---\n");
+    for (int i = 0; i < 64; i += 1)
+    {
+        ret = get_page_gpi(phys_addr + i * PAGE_SIZE, &gpi);
+        if (ret == RW_CCA_SUCCESS)
+        {
+            printf("Current GPI of page at phys addr 0x%lx: 0x%x\n", phys_addr + i * PAGE_SIZE, gpi);
+        }
+    }
     ret = set_pages_normal(phys_addr, 1, 0);
     if (ret == RW_CCA_SUCCESS)
     {
@@ -67,6 +77,14 @@ int main()
     else
     {
         printf("✗ Failed to set page to Normal World RO: %d\n", ret);
+    }
+    for (int i = 0; i < 64; i += 1)
+    {
+        ret = get_page_gpi(phys_addr + i * PAGE_SIZE, &gpi);
+        if (ret == RW_CCA_SUCCESS)
+        {
+            printf("Current GPI of page at phys addr 0x%lx: 0x%x\n", phys_addr + i * PAGE_SIZE, gpi);
+        }
     }
 
     // 测试访问内存内容（如果可能）

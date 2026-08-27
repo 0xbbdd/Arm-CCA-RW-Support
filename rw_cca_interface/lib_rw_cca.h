@@ -15,6 +15,8 @@
 #define RW_CCA_ERROR_PARAM -3
 #define RW_CCA_ERROR_INIT -4
 
+int error_test_gpi(void);
+
 /**
  * Initialize the RW CCA library
  * Must be called before using any other APIs

@@ -15,11 +15,12 @@ for dir in */; do
         (
             # 进入子目录
             cd "$dir" || { echo "无法进入目录: $dir"; exit 1; }
-            
+            # 添加所有修改（包括新文件和删除的文件）
+            git add . --all
             # 检查是否有未提交的修改
-            if ! git diff --quiet; then
+            if ! git diff HEAD --quiet; then
                 # 生成diff文件到当前目录
-                git diff > "../${dir}.diff"
+                git diff HEAD > "../${dir}.diff"
                 echo "已生成: ${dir}.diff"
             fi
         )

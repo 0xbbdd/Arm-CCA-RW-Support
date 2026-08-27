@@ -68,26 +68,29 @@ static long rw_cca_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
             return -EFAULT;
         break;
     case GPT_IOC_TEST_RW_CCA:
-        virt = (void *)__get_free_pages(GFP_KERNEL, 0);
-        *(unsigned long *)virt = 0x12345678;
-        phys = virt_to_phys(virt);
-        pr_info("%s: phys=0x%08lx\n", THIS_MODULE->name, (unsigned long)phys);
-        value = *(unsigned long *)virt;
-        pr_info("%s: value=0x%08lx\n", THIS_MODULE->name, value);
-
-        // ret = gpt_set_gpi(phys, 1, GPT_GPI_REALM, GPT_GPI_RO);
-        // pr_info("%s: res=%d", THIS_MODULE->name, ret);
-
-        // // value = gpt_read_any_phy_addr(phys);
+        // virt = (void *)__get_free_pages(GFP_KERNEL, 0);
+        // *(unsigned long *)virt = 0x12345678;
+        // phys = virt_to_phys(virt);
+        // pr_info("%s: phys=0x%08lx\n", THIS_MODULE->name, (unsigned long)phys);
         // value = *(unsigned long *)virt;
         // pr_info("%s: value=0x%08lx\n", THIS_MODULE->name, value);
 
-        ret = gpt_set_gpi(phys, 1, GPT_GPI_NS, GPT_GPI_RO);
-        pr_info("%s: res=%ld", THIS_MODULE->name, ret);
+        // // ret = gpt_set_gpi(phys, 1, GPT_GPI_REALM, GPT_GPI_RO);
+        // // pr_info("%s: res=%d", THIS_MODULE->name, ret);
 
-        pr_info("%s: try to write\n", THIS_MODULE->name);
-        *(unsigned long *)virt = 0x87654321;
-        pr_info("%s: failed to set read-only bit\n", THIS_MODULE->name);
+        // // // value = gpt_read_any_phy_addr(phys);
+        // // value = *(unsigned long *)virt;
+        // // pr_info("%s: value=0x%08lx\n", THIS_MODULE->name, value);
+
+        // ret = gpt_set_gpi(phys, 1, GPT_GPI_NS, GPT_GPI_RO);
+        // pr_info("%s: res=%ld", THIS_MODULE->name, ret);
+
+        // pr_info("%s: try to write\n", THIS_MODULE->name);
+        // *(unsigned long *)virt = 0x87654321;
+        // pr_info("%s: failed to set read-only bit\n", THIS_MODULE->name);
+        pr_info("%s: testing error handling of GPI SMC calls\n", THIS_MODULE->name);
+        ret = k_error_test_gpi();
+        pr_info("%s: k_error_test_gpi returned: %ld\n", THIS_MODULE->name, ret);
         break;
     default:
         ret = -ENOTTY;

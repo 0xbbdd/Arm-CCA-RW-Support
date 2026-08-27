@@ -1,9 +1,9 @@
 diff --git a/arch/arm64/include/asm/gpt_cmds.h b/arch/arm64/include/asm/gpt_cmds.h
 new file mode 100644
-index 0000000000000..05cd3504120a7
+index 000000000..ba499ff3e
 --- /dev/null
 +++ b/arch/arm64/include/asm/gpt_cmds.h
-@@ -0,0 +1,37 @@
+@@ -0,0 +1,44 @@
 +#ifndef __ASM_GPT_CMDS_H
 +#define __ASM_GPT_CMDS_H
 +
@@ -40,14 +40,21 @@ index 0000000000000..05cd3504120a7
 +	return res.a0;
 +}
 +
++static inline unsigned long k_error_test_gpi(void)
++{
++	struct arm_smccc_res res;
++	arm_smccc_1_1_invoke(SMC_GPT_ERROR_TEST_GPI, &res);
++	return res.a0;
++}
++
 +#endif /* __ASM_GPT_CMDS_H */
 \ No newline at end of file
 diff --git a/arch/arm64/include/asm/gpt_smc.h b/arch/arm64/include/asm/gpt_smc.h
 new file mode 100644
-index 0000000000000..60caddd2f9b1e
+index 000000000..4da0707e5
 --- /dev/null
 +++ b/arch/arm64/include/asm/gpt_smc.h
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,40 @@
 +#ifndef __ASM_GPT_SMC_H
 +#define __ASM_GPT_SMC_H
 +
@@ -85,6 +92,21 @@ index 0000000000000..60caddd2f9b1e
 +#define SMC_GPT_GET_GPTBR_EL3 SMC_GPT_CALL(0x402)
 +#define SMC_GPT_SET_GPI SMC_GPT_CALL(0x403)
 +#define SMC_GPT_GET_GPI SMC_GPT_CALL(0x404)
++#define SMC_GPT_ERROR_TEST_GPI SMC_GPT_CALL(0x405)
 +
 +#endif /* __ASM_GPT_SMC_H */
 \ No newline at end of file
+diff --git a/arch/arm64/kernel/setup.c b/arch/arm64/kernel/setup.c
+index 85104587f..c9fa95a27 100644
+--- a/arch/arm64/kernel/setup.c
++++ b/arch/arm64/kernel/setup.c
+@@ -280,6 +280,9 @@ u64 cpu_logical_map(unsigned int cpu)
+ 
+ void __init __no_sanitize_address setup_arch(char **cmdline_p)
+ {
++	memblock_reserve(0xC0000000, 0x10000000); // reserved GPT copy areas
++	memblock_reserve(0xD0000000, 0x10000000);
++
+ 	setup_initial_init_mm(_stext, _etext, _edata, _end);
+ 
+ 	*cmdline_p = boot_command_line;

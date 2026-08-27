@@ -71,10 +71,10 @@ index 135a948..b66be34 100644
  #endif /* GPT_RME_H */
 diff --git a/include/services/gpt_svc.h b/include/services/gpt_svc.h
 new file mode 100644
-index 0000000..39930ad
+index 0000000..ea1c857
 --- /dev/null
 +++ b/include/services/gpt_svc.h
-@@ -0,0 +1,42 @@
+@@ -0,0 +1,43 @@
 +#ifndef GPT_SVC_H
 +#define GPT_SVC_H
 +
@@ -106,6 +106,7 @@ index 0000000..39930ad
 +#define GPT_GET_GPTBR_EL3 SMC64_GPT_FID(U(0x2))
 +#define GPT_SET_GPI SMC64_GPT_FID(U(0x3))
 +#define GPT_GET_GPI SMC64_GPT_FID(U(0x4))
++#define ERROR_TEST_SMC SMC64_GPT_FID(U(0x5))
 +
 +uint64_t gpt_handler(uint32_t smc_fid,
 +                     uint64_t x1,
@@ -119,7 +120,7 @@ index 0000000..39930ad
 +#endif /* GPT_SVC_H */
 \ No newline at end of file
 diff --git a/lib/gpt_rme/gpt_rme.c b/lib/gpt_rme/gpt_rme.c
-index 115f50d..9450559 100644
+index 115f50d..e74faf7 100644
 --- a/lib/gpt_rme/gpt_rme.c
 +++ b/lib/gpt_rme/gpt_rme.c
 @@ -274,10 +274,19 @@ static void shatter_512mb(uintptr_t base, const gpi_info_t *gpi_info,
@@ -143,7 +144,7 @@ index 115f50d..9450559 100644
  	return false;
  }
  
-@@ -1946,3 +1955,161 @@ int gpt_undelegate_pas(uint64_t base, size_t size, unsigned int src_sec_state)
+@@ -1946,3 +1955,165 @@ int gpt_undelegate_pas(uint64_t base, size_t size, unsigned int src_sec_state)
  
  	return 0;
  }
@@ -168,9 +169,9 @@ index 115f50d..9450559 100644
 +
 +	/* Check that base and size are valid */
 +	if ((ULONG_MAX - base) < size) {
-+		VERBOSE("GPT: Transition request address overflow!\n");
-+		VERBOSE("      Base=0x%"PRIx64"\n", base);
-+		VERBOSE("      Size=0x%lx\n", size);
++		NOTICE("GPT: Transition request address overflow!\n");
++		NOTICE("      Base=0x%"PRIx64"\n", base);
++		NOTICE("      Size=0x%lx\n", size);
 +		return -EINVAL;
 +	}
 +
@@ -179,9 +180,9 @@ index 115f50d..9450559 100644
 +	    ((size & (GPT_PGS_ACTUAL_SIZE(gpt_config.p) - 1UL)) != 0UL) ||
 +	    (size == 0UL) ||
 +	    ((base + size) >= GPT_PPS_ACTUAL_SIZE(gpt_config.t))) {
-+		VERBOSE("GPT: Invalid granule transition address range!\n");
-+		VERBOSE("      Base=0x%"PRIx64"\n", base);
-+		VERBOSE("      Size=0x%lx\n", size);
++		NOTICE("GPT: Invalid granule transition address range!\n");
++		NOTICE("      Base=0x%"PRIx64"\n", base);
++		NOTICE("      Size=0x%lx\n", size);
 +		return -EINVAL;
 +	}
 +
@@ -197,8 +198,12 @@ index 115f50d..9450559 100644
 +		target_pas = GPT_GPI_NS;
 +		nse = (uint64_t)GPT_NSE_NS << GPT_NSE_SHIFT;
 +		l1_desc = GPT_L1_NS_DESC;
++	} else if (gpi == GPT_GPI_ROOT) {
++		target_pas = GPT_GPI_ROOT;
++		nse = (uint64_t)GPT_NSE_ROOT << GPT_NSE_SHIFT;
++		l1_desc = GPT_BUILD_L1_DESC(GPT_GPI_ROOT);
 +	} else {
-+		VERBOSE("Unsupport GPI value 0x%x\n", gpi);
++		NOTICE("Unsupport GPI value 0x%x\n", gpi);
 +		return -EINVAL;
 +	}
 +
@@ -262,7 +267,7 @@ index 115f50d..9450559 100644
 +	 * The isb() will be done as part of context
 +	 * synchronization when returning to lower EL.
 +	 */
-+	VERBOSE("GPT: Granule 0x%"PRIx64" GPI 0x%x->0x%x\n",
++	NOTICE("GPT: Granule 0x%"PRIx64" GPI 0x%x->0x%x\n",
 +		base, gpi_info.gpi, target_pas);
 +
 +	return 0;
@@ -305,12 +310,33 @@ index 115f50d..9450559 100644
 +
 +	return 0;
 +}
+diff --git a/plat/qemu/common/qemu_bl31_setup.c b/plat/qemu/common/qemu_bl31_setup.c
+index 1c5e0ea..65fc646 100644
+--- a/plat/qemu/common/qemu_bl31_setup.c
++++ b/plat/qemu/common/qemu_bl31_setup.c
+@@ -253,6 +253,8 @@ static void bl31_plat_gpt_setup(void)
+ }
+ #endif
+ 
++#define ARM_MAP_NEWGPT MAP_REGION_FLAT(0xC0000000, 0x10000000, 0x2a)
++
+ void bl31_plat_arch_setup(void)
+ {
+ 	const mmap_region_t bl_regions[] = {
+@@ -266,6 +268,7 @@ void bl31_plat_arch_setup(void)
+ 		MAP_GPT_L1_REGION,
+ 		MAP_RMM_SHARED_MEM,
+ #endif
++		ARM_MAP_NEWGPT,
+ 		{0}
+ 	};
+ 
 diff --git a/services/std_svc/gpt_svc.c b/services/std_svc/gpt_svc.c
 new file mode 100644
-index 0000000..4257e66
+index 0000000..1700e02
 --- /dev/null
 +++ b/services/std_svc/gpt_svc.c
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,89 @@
 +#include <common/debug.h>
 +#include <lib/gpt_rme/gpt_rme.h>
 +#include <services/gpt_svc.h>
@@ -366,6 +392,35 @@ index 0000000..4257e66
 +        ERROR("gpt_get_gpi: %lx\n", gpi_phys_addr);
 +
 +        SMC_RET1(handle, ret);
++
++    case ERROR_TEST_SMC:
++        ERROR("GPT SMC error test invoked!\n");
++
++        uint64_t new_gpt_mem=0xC0000000;
++        // uint64_t cma_buffer=0xD0000000; //256MB
++
++        uint64_t checkpa=0xD0000000; // for check gpi
++        // Set gpi only for atf
++        // for(int64_t offest=0;offest<0x2000000;offest+=PAGE_SIZE)
++        //  gpt_set_gpi(new_gpt_mem+offest,PAGE_SIZE,GPT_GPI_ROOT,GPT_RW_GPI_RW);
++        NOTICE("[ATF] multi_gpt_init new_gpt_mem:0x%lx\n",new_gpt_mem);
++
++        for(int64_t offest=0;offest<0x10000000;offest+=PAGE_SIZE)
++        {
++            ret = gpt_set_gpi(new_gpt_mem+offest,PAGE_SIZE,GPT_GPI_ROOT,GPT_RW_GPI_RW);
++            if (ret != 0)
++                SMC_RET1(handle, ret);
++            // ERROR("gpt_set_gpi: %lx, %lu, %d, %d\n", new_gpt_mem + offest, PAGE_SIZE, GPT_GPI_ROOT, GPT_RW_GPI_RW);
++        }
++        NOTICE("[ATF] gpt set gpi finished.\n");
++
++        for (int j=0;j<32;j++)
++        {
++            checkpa=0xA0000000+j*0x04000000UL;
++            NOTICE("[ATF] origin after gpt read pa gpi : 0x%lx is %d\n",checkpa,gpt_get_gpi(checkpa));
++        }
++
++        SMC_RET1(handle, SMC_UNK);
 +
 +    default:
 +        SMC_RET1(handle, SMC_UNK);
