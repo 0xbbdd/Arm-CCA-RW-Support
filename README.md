@@ -1,18 +1,184 @@
-## [Linaro QEMU CCA 环境](https://linaro.atlassian.net/wiki/spaces/QEMU/pages/29051027459/Building+an+RME+stack+for+QEMU)
+# Arm CCA Read/Write (RW) Granule Protection Support
 
-编译:
+This repository contains the patches and test tooling used to prototype
+**read-only / read-write (RO/RW) Granule Protection Information (GPI)** support
+on top of the [Linaro QEMU CCA environment](https://linaro.atlassian.net/wiki/spaces/QEMU/pages/29051027459/Building+an+RME+stack+for+QEMU).
+
+Upstream Arm CCA/RME only distinguishes *which* security state (Secure,
+Non-secure, Root, Realm) owns a granule. The patches in this repository add a
+RW bit to the GPI so that a granule can additionally be marked read-only for
+its owning state, and wire this check through TF-A (EL3), QEMU (GPT walk) and
+the host Linux (SMC interface).
+
+## Repository layout
+
+| Path | Description |
+| ---- | ----------- |
+| `trusted-firmware-a.diff` | TF-A (EL3) changes: new GPI encoding, `gpt_set_gpi()`/`gpt_get_gpi()`, the GPT SMC service (`services/std_svc/gpt_svc.c`) and the mapped GPT copy area at `0xC0000000`. |
+| `linux.diff` | Host Linux changes: SMC call wrappers (`asm/gpt_smc.h`, `asm/gpt_cmds.h`) and reservation of the `0xC0000000`/`0xD0000000` GPT scratch areas. |
+| `qemu.diff` | QEMU changes: RO/RW granularity in `granule_protection_check()` (`target/arm/ptw.c`), new `GPCF_RW` fault class and the matching GPI decoding. |
+| `build.diff` | Linaro build changes: adds `-monitor stdio` to the `run-only` QEMU command line. |
+| `rw_cca_interface/` | Test interface: a kernel module exposing `/dev/rw_cca_char`, a user-space library (`lib_rw_cca.c`) and an example program (`example.c`). |
+| `generate-diff.sh` | Helper script that regenerates the per-component `.diff` files from the component Git trees. |
+
+## Prerequisites
+
+- An x86_64 Linux host with roughly 50 GB of free disk space.
+- `git`, `repo`, `socat`, Python 3, `make`, `gcc` and the usual AArch64
+  cross-build dependencies. See the Linaro wiki page linked above for the full package
+  list.
+- Network access to `git.codelinaro.org`.
+
+## Build
+
+The steps below assume the Linaro CCA workspace lives in `~/cca` and this
+repository is checked out at `~/Arm-CCA-RW-Support`. Adjust the two variables
+if your paths differ.
+
+### 1. Fetch the Linaro CCA stack
 
 ```bash
-$ mkdir cca; cd cca/
-$ repo init -u https://git.codelinaro.org/linaro/dcap/op-tee-4.2.0/manifest.git -b cca/v8 -m qemu_v8_cca.xml
-$ repo sync -j8 --no-clone-bundle
-$ cd build
-$ make -j2 toolchains
-$ make -j$(nproc)
-$ make run-only
+mkdir -p ~/cca
+cd ~/cca
+repo init -u https://git.codelinaro.org/linaro/dcap/op-tee-4.2.0/manifest.git -b cca/v8 -m qemu_v8_cca.xml
+repo sync -j8 --no-clone-bundle
 ```
 
-架构:
+After the sync, `~/cca` contains the `trusted-firmware-a/`, `linux/`, `qemu/`
+and `build/` Git projects (among others).
+
+### 2. Apply the patches
+
+```bash
+export CCA=~/cca
+export SUPPORT=~/Arm-CCA-RW-Support
+
+cd "$CCA"
+git -C trusted-firmware-a apply "$SUPPORT/trusted-firmware-a.diff"
+git -C linux              apply "$SUPPORT/linux.diff"
+git -C qemu               apply "$SUPPORT/qemu.diff"
+git -C build              apply "$SUPPORT/build.diff"
+```
+
+Each diff is generated against the root of its component repository, so
+`git apply` can be run from the component directory as shown. You can verify
+the result with, for example, `git -C qemu status`.
+
+### 3. Build the firmware and host rootfs
+
+```bash
+cd "$CCA/build"
+make -j2 toolchains
+make -j"$(nproc)"
+```
+
+`make toolchains` downloads the Linaro AArch64 toolchain into
+`$CCA/toolchains/aarch64`; the second command builds TF-A, TF-RMM, U-Boot,
+EDK2, Linux, the host rootfs and the QEMU binary.
+
+### 4. Build the RW CCA test interface
+
+The `rw_cca_interface/Makefile` resolves the toolchain and the kernel tree
+relative to its own location (`../toolchains` and `../linux`), so copy the
+directory to the workspace root before building it:
+
+```bash
+cp -r "$SUPPORT/rw_cca_interface" "$CCA/"
+cd "$CCA/rw_cca_interface"
+make -j"$(nproc)"
+```
+
+This produces:
+
+- `example` — statically linked user-space test program;
+- `lib_rw_cca.o` — user-space library object;
+- `rw_cca_interface.ko` — kernel module (`/dev/rw_cca_char`).
+
+If your kernel was built out of tree (for example by Buildroot), point the
+Makefile at the configured kernel tree, i.e. the one containing `.config` and
+`Module.symvers`:
+
+```bash
+make -j"$(nproc)" LINUX_DIR="$CCA/path/to/configured/linux/tree"
+```
+
+Alternatively, build in place from this repository by overriding both
+variables (run `make` from inside the directory, because the Makefile uses
+`$(PWD)` for the external module build):
+
+```bash
+cd "$SUPPORT/rw_cca_interface"
+make -j"$(nproc)" \
+     LINUX_DIR="$CCA/linux" \
+     CROSS_COMPILE="$CCA/toolchains/aarch64/bin/aarch64-linux-gnu-"
+```
+
+The module must be built against the same kernel version that runs in the
+guest, otherwise `insmod` will fail with an invalid module format error.
+
+### 5. Boot the stack
+
+```bash
+# terminal 1: start QEMU
+cd "$CCA/build"
+make run-only
+
+# terminal 2: attach to the host Linux console
+socat - TCP:localhost:54320
+```
+
+`build.diff` adds `-monitor stdio`, so the QEMU monitor stays on the terminal
+that runs `make run-only` (`quit` exits QEMU). The guest serial consoles are
+exported on TCP ports 54320 (host Linux) and 54321 (realm), which is why a
+second terminal with `socat` (or `telnet localhost 54320`) is needed.
+
+### 6. Run the test in the host Linux
+
+The default `qemu_v8_cca.mk` exports the workspace root to the guest as a 9p
+share with the mount tag `shr0` (check `$CCA/build/qemu_v8_cca.mk` if your
+build was customised). In the host Linux console:
+
+```bash
+mkdir -p /mnt
+mount -t 9p -o trans=virtio shr0 /mnt    # skip if already mounted
+cd /mnt/rw_cca_interface
+
+insmod rw_cca_interface.ko
+ls -l /dev/rw_cca_char
+./example
+```
+
+Run these commands as root. The example sets the GPI of its own test page to
+Non-secure read-only and then tries to write to it, so a data abort
+(`Bus error`) is the expected result — it demonstrates that the RO bit is
+enforced by the QEMU GPT walk.
+
+Notes:
+
+- The `error_test_gpi()` call at the start of the example issues the
+  `ERROR_TEST_SMC` SMC, which re-marks the whole 256 MB at `0xC0000000` in
+  EL3. This can take a while and is why the example appears to hang.
+- The GPI change is persistent. After the run the test page remains
+  Non-secure read-only, so use a disposable guest/VM.
+
+## GPI encoding
+
+The patches replace the upstream 4-bit security-state encoding with an
+explicit RO/RW bit (bit 3) for the Non-secure, Secure and Realm states:
+
+| GPI | Security state | Access |
+| --- | -------------- | ------ |
+| `0b0000` | — | No access |
+| `0b0001` | Non-secure | Read-only |
+| `0b0010` | Secure | Read-only |
+| `0b0011` | Realm | Read-only |
+| `0b1001` | Non-secure | Read/write |
+| `0b1010` | Secure | Read/write |
+| `0b1011` | Realm | Read/write |
+| `0b1100` | Root | Read/write |
+| `0b1111` | Any | Read/write |
+
+## Architecture
 
 ```txt
        |    REALM     |  NON-SECURE  |
@@ -34,7 +200,7 @@ $ make run-only
 -------+-----------------------------+
 ```
 
-`target/arm/cpu.h`:
+`target/arm/cpu.h` (GPC registers in `CPUARMState`):
 
 ```cpp
 typedef struct CPUArchState {
@@ -52,7 +218,8 @@ typedef struct CPUArchState {
 } CPUARMState;
 ```
 
-`target/arm/ptw.c` (Page Table Walking):
+`target/arm/ptw.c` (Page Table Walking, upstream reference implementation
+before the RO/RW patches):
 
 ```cpp
 static bool granule_protection_check(CPUARMState *env, uint64_t paddress,
